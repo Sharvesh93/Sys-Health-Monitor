@@ -10,7 +10,6 @@ THRESHOLD=80
 LOGFILE="$HOME/system-monitor.log"
 
 CPU_USAGE=$(top -bn1 | grep "Cpu(s)" | awk '{print 100 - $8}' | cut -d'.' -f1)
-
 if [ "$CPU_USAGE" -gt "$THRESHOLD" ]; then
     echo "$(date '+%Y-%m-%d %H:%M:%S') - CPU Usage: ${CPU_USAGE}%" >> "$LOGFILE"
 
@@ -20,7 +19,7 @@ fi
 # -------------------- DISK ------------------------------
 # gsub - global substitue , NR = number of record , perform operation on record 2 , 1st is Header 
 
-DISK_USAGE=$(df / -h | awk 'NR==2 {gsub("%","")} ;{print $5}')
+DISK_USAGE=$(df / -h | awk 'NR==2 {gsub("%","",$5); print $5}')
 DISK_THRESHOLD=85
 DISK_LOG="$HOME/disk_alert.log"
 
@@ -34,8 +33,8 @@ fi
 
 # ---------------------- RAM -------------------------------
 RAM_THRESHOLD=80
-USED=$(free -h | awk '/Mem:/ {printf(%.0f) , $3/$2 * 100}')
-if [$USED -gt $RAM_THRESHOLD]; then 
+USED=$(free | awk '/Mem:/ {printf("%.0f", $3/$2 * 100)}')
+if [ $USED -gt $RAM_THRESHOLD ]; then 
    
    echo "$(date '+%Y-%m-%d %H:%M:%S') - RAM Usage: ${USED}%">>"$LOGFILE"
    
