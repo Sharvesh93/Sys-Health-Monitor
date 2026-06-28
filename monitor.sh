@@ -1,48 +1,141 @@
-#!/bin/bash
+
+set -euo pipefail
+
+# ---------------------- Environment ------------------------
+
+export DISPLAY="${DISPLAY:-:0}"
+export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+
+# ---------------------- Constants --------------------------
+
+readonly LOGFILE="$HOME/system-monitor.log"
+readonly MAX_LOG_SIZE=$((1024 * 1024))   # 1 MB
+
+readonly CPU_THRESHOLD=80
+readonly RAM_THRESHOLD=80
+readonly DISK_THRESHOLD=85
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+NC='\033[0m'
 
-export DISPLAY=${DISPLAY:-:0}
-export XDG_RUNTIME_DIR=/run/user/$(id -u)
-export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
+CURRENT_TIME=$(date '+%Y-%m-%d %H:%M:%S')
 
-# -------------------- CPU ------------------------------
+# ---------------------- Functions --------------------------
 
-THRESHOLD=80
-LOGFILE="$HOME/system-monitor.log"
+rotate_log() {
+    if [[ -f "$LOGFILE" ]]; then
+        local size
+        size=$(stat -c%s "$LOGFILE")
+        if (( size >= MAX_LOG_SIZE )); then
+            mv "$LOGFILE" "${LOGFILE}.old"
+            touch "$LOGFILE"
+        fi
+    fi
+}
 
-CPU_USAGE=$(top -bn1 | grep "Cpu(s)" | awk '{print 100 - $8}' | cut -d'.' -f1)
-if [ "$CPU_USAGE" -gt "$THRESHOLD" ]; then
-    echo -e "${RED} $(date '+%Y-%m-%d %H:%M:%S') - CPU Usage: ${CPU_USAGE}%" >> "$LOGFILE"
+log_message() {
+    local level="$1"
+    local message="$2"
 
-    notify-send "CPU Alert" "CPU usage is ${CPU_USAGE}%"
-fi
+    printf "%s [%s] %s\n" \
+        "$(date '+%Y-%m-%d %H:%M:%S')" \
+        "$level" \
+        "$message" >> "$LOGFILE"
+}
 
-# -------------------- DISK ------------------------------
-# gsub - global substitue , NR = number of record , perform operation on record 2 , 1st is Header 
+print_terminal() {
+    local color="$1"
+    local message="$2"
 
-DISK_USAGE=$(df / -h | awk 'NR==2 {gsub("%","",$5); print $5}')
-DISK_THRESHOLD=85
-DISK_LOG="$HOME/disk_alert.log"
+    printf "%b%s%b\n" "$color" "$message" "$NC"
+}
 
+send_alert() {
+    local title="$1"
+    local body="$2"
 
-if [ $DISK_USAGE -gt $DISK_THRESHOLD ]; then 
-   
- echo -e "${RED}$(date '+%Y-%m-%d %H:%M:%S ') - Disk Usage reached the threshold ${DISK_USAGE}% " >> "$LOGFILE"
-  
-    notify-send "Disk Usage Alert ${DISK_USAGE}%"
-fi
+    if command -v notify-send >/dev/null 2>&1; then
+        notify-send "$title" "$body"
+    fi
+}
 
-# ---------------------- RAM -------------------------------
-RAM_THRESHOLD=80
-USED=$(free | awk '/Mem:/ {printf("%.0f", $3/$2 * 100)}')
-if [ $USED -gt $RAM_THRESHOLD ]; then 
-   
- echo -e "${RED}$(date '+%Y-%m-%d %H:%M:%S') - RAM Usage: ${USED}%">>"$LOGFILE"
-   
-   notify-send "RAM Usage Alert" "RAM usage : ${USED}%"
-fi 
+check_cpu() {
 
-# --------------------- INFO ---------------------------------
-echo "$(date '+%Y-%m-%d %H:%M:%S') - Info - Status : CPU=${CPU_USAGE}% | DISK=${DISK_USAGE}% | RAM=${USED}% ">>"$LOGFILE"
+    local cpu_usage
+
+    cpu_usage=$(top -bn1 | awk -F',' '/Cpu\(s\)/{
+        for(i=1;i<=NF;i++)
+            if($i ~ /id/)
+                {gsub(/[^0-9.]/,"",$i); printf "%.0f",100-$i}
+    }')
+
+    if (( cpu_usage > CPU_THRESHOLD )); then
+        log_message "WARNING" "CPU Usage: ${cpu_usage}%"
+
+        print_terminal "$RED" "CPU Usage exceeded: ${cpu_usage}%"
+
+        send_alert "CPU Alert" "CPU usage is ${cpu_usage}%"
+    fi
+
+    CPU_USAGE="$cpu_usage"
+}
+
+check_disk() {
+
+    local disk_usage
+
+    disk_usage=$(df / | awk 'NR==2 {gsub("%","",$5); print $5}')
+
+    if (( disk_usage > DISK_THRESHOLD )); then
+        log_message "WARNING" "Disk Usage: ${disk_usage}%"
+
+        print_terminal "$RED" "Disk Usage exceeded: ${disk_usage}%"
+
+        send_alert "Disk Alert" "Disk usage is ${disk_usage}%"
+    fi
+
+    DISK_USAGE="$disk_usage"
+}
+
+check_ram() {
+
+    local ram_usage
+
+    ram_usage=$(free | awk '/Mem:/ {printf "%.0f", ($3/$2)*100}')
+
+    if (( ram_usage > RAM_THRESHOLD )); then
+        log_message "WARNING" "RAM Usage: ${ram_usage}%"
+
+        print_terminal "$RED" "RAM Usage exceeded: ${ram_usage}%"
+
+        send_alert "RAM Alert" "RAM usage is ${ram_usage}%"
+    fi
+
+    RAM_USAGE="$ram_usage"
+}
+
+cleanup() {
+    log_message "INFO" "System monitor finished."
+}
+
+trap cleanup EXIT
+
+# ---------------------- Main Program -----------------------
+
+rotate_log
+
+log_message "INFO" "System monitor started."
+
+check_cpu
+check_disk
+check_ram
+
+log_message \
+    "INFO" \
+    "Status: CPU=${CPU_USAGE}% | DISK=${DISK_USAGE}% | RAM=${RAM_USAGE}%"
+
+print_terminal "$GREEN" \
+    "Status -> CPU=${CPU_USAGE}% | DISK=${DISK_USAGE}% | RAM=${RAM_USAGE}%"
