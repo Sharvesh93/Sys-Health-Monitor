@@ -9,7 +9,7 @@ export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
 
 # ---------------------- Constants --------------------------
 
-readonly LOGFILE="$HOME/system-monitor.log"
+readonly LOGFILE="$HOME/.system-monitor.log"
 readonly MAX_LOG_SIZE=$((1024 * 1024))   # 1 MB
 
 readonly CPU_THRESHOLD=80
@@ -127,7 +127,6 @@ trap cleanup EXIT
 
 rotate_log
 
-log_message "INFO" "System monitor started."
 
 check_cpu
 check_disk
